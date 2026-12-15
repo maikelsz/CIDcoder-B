@@ -10,11 +10,12 @@ CIDcoder-B continúa el proyecto **CIDcoder-A** para la **CID 201-B**. Conserva 
 
 **[Abrir en GitHub Pages](https://maikelsz.github.io/CIDcoder-B/CIDcoder-B.html)** 
 
-## Estado actual (0.1.8)
+## Estado actual (0.1.9)
 
 | Área | Estado |
 |---|---|
 | Núcleo `CORE201B` | Implementado: CI/CM/CD/CO/CV, IRM, microinstrucciones, autoíndices, VAS/VPP, interrupciones, CODEC y E/S |
+| Unidad Aritmética UAB | Fases 1 y 2: `AC` de 36 bits, `RE`, trampa, ciclo `CUAB`, repertorio completo `6540`–`6577`; enteros simples y dobles, flotantes de 36 bits y conversiones |
 | Teletipo `RICOH3000` | Implementado: papel de 60 columnas, `Enter` = CR, siempre en modo computadora y eco software del programa |
 | Ensamblador **LEN-B** | Implementado: IRM, micros, rotaciones, E/S, cadenas CI, datos, etiquetas, `.lstb` |
 | Compilador **LEAL-B** | Implementado: compila a LEN-B para la 201-B (enteros, flotantes, arreglos, cadenas, ciclos, subrutinas y funciones) |
@@ -24,13 +25,13 @@ CIDcoder-B continúa el proyecto **CIDcoder-A** para la **CID 201-B**. Conserva 
 | Monitor «Última Página» | Implementado: **107 palabras** en la página 31, con **21 libres** para la futura gestión de campos |
 | Cinta perforada | Implementada: **8 canales**; en LEN-B cada palabra de 12 bits ocupa **2 marcos** (8 bits + 5 bits: 4 datos altos + enlace en el canal 5) y en LEAL-B el fuente se perfora en **ISO-8**; guardado `.rib` |
 
-### Último cambio (0.1.8)
+### Último cambio (0.1.9)
 
-- **Vector de arranque en `7776`**; `7777` queda libre para datos y `0000`–`0001` para escalares.
-- **Página 0 densa y segura:** escalares en `0000`–`0007` y `0020`+; `0010`–`0017` solo para autoíndices y constantes de lectura directa.
-- **Capacidad:** 11 de los 14 programas antes fuera del campo 0 ya compilan.
-- Suites: **299/305 OK · 6 omitidas · 13/13**, sin fallos.
-- Historial completo: [`changelog.md`](https://github.com/maikelsz/CIDcoder-B/blob/main/CHANGELOG.md).
+- **Página 0 más holgada:** el runtime solo emite las variables que el código generado usa de verdad y `PARM` se dimensiona a su uso real (mínimo 2 palabras).
+- **Optimizador de saltos activado:** si la tabla `JPTR` desborda `0200`, se convierten los saltos lejanos a directos antes de fallar; si no se puede reducir, se informa `Página 0 desborda` sin entregar solapamientos.
+- **Corpus `CODE/LEAL-B` (fuentes actuales):** `_8` compila y ensambla **44/84**; `_9` alcanza **84/84**. El optimizador rescata **40** programas y, en los **44** comunes, la media de página 0 baja de **102.41** a **101.05** palabras (ninguno aumenta; 28 bajan y 16 iguales; media global de `_9`: **107.17**).
+- Suites: **382/382 OK · 0 omitidas · 0 fallos · 13/13**. La suite del corpus apunta a `/CODE/LEAL-B/` para las fuentes y a `/CODE/LEAL-A/` para el papel de referencia.
+- Historial completo: [`changelog.md`](changelog.md).
 
 ## La CID 201-B
 
@@ -86,7 +87,7 @@ La ejecución de LEAL-B vive en el **campo 0**. Las variables escalares usan `00
 
 El vector de arranque del programa compilado está en **`7776`** y contiene `bodyStart`; `7777` queda libre para datos. La comprobación de capacidad es `arrayEnd ≤ 0o7776`. `CORE201B.reset()` lee `memory[7776]`; el cargador usa el vector solo si coincide con `entryPoint` para no arrancar por error un LEN-B escrito a mano que use esa celda como dato.
 
-Ese límite es real: varios programas del corpus heredado no caben en el campo 0 de la 201-B y se informan como **`Página 0 desborda`**, no como un solapamiento interno. Con el layout denso de 0.1.8, 11 de los 14 programas antes afectados ya compilan; los 3 restantes (`CALENDAR`, `KINEMA`, `MULTMATRIX`) se documentan y se omiten en la paridad. No se fuerza su ajuste reduciendo el runtime.
+Ese límite es real: un programa que no quepa se informa como **`Página 0 desborda`**, no como un solapamiento interno. Con el layout denso de 0.1.8 y el optimizador de punteros de 0.1.9, los **84 programas** del corpus actual (`CODE/LEAL-B`, 38 raíces y 46 juegos) compilan, se ejecutan y comparan; no quedan omisiones por capacidad. Los cuatro programas que llenan la página 0 (`INTEGRALSIMPSON`, `MULTMATRIX`, `ORBIT` y `TARGET`) caben con `arrayEnd` máximo 3986 (`0o7622`) de 4094.
 
 ## LEN-B
 
@@ -139,10 +140,10 @@ El ejecutor unificado carga todas las suites en una página, con una pestaña po
 
 | Suite | Cobertura | Resultado |
 |---|---|---|
-| `TEST/lealb.test.js` | LEAL-B de extremo a extremo: `PER`, `TIT`, cadenas, `SEP`, `DIG`, condiciones, ciclos, subrutinas, cadenas de asignación y vector de arranque en `7776` | **52/52** |
+| `TEST/lealb.test.js` | LEAL-B de extremo a extremo: `PER`, `TIT`, cadenas, `SEP`, `DIG`, condiciones, ciclos, subrutinas, cadenas de asignación y vector de arranque en `7776` | **53/53** |
 | `TEST/lenb.test.js` | Ensamblador LEN-B, monitor de 107 palabras, repertorio de 52 codificaciones, cadenas, datos y errores | **7/7** |
 | `TEST/run201b.test.js` | Ensamblador → `CORE201B` → `RICOH3000`, entrada por papel, 8 campos, CP de 15 bits y visor | **7/7** |
-| `TEST/core201b.browser.test.js` | Núcleo, microinstrucciones, E/S y Ricoh | **10/10** |
+| `TEST/core201b.browser.test.js` | Núcleo, microinstrucciones, E/S, Ricoh y UAB fases 1 y 2 (enteros, flotantes y conversiones) | **39/39** |
 | `TEST/arreglos.test.js` | Arreglos `ENT`/`FLO`, índices, ciclos, subrutinas y Facilidad Común | **24/24** |
 | `TEST/flotantes.test.js` | Formato de 17 bits, aritmética, funciones, condiciones y `REP` flotante | **57/57** |
 | `TEST/lecper.test.js` | `LEC`/`PER`, formato y límites | **29/29** |
@@ -151,9 +152,9 @@ El ejecutor unificado carga todas las suites en una página, con una pestaña po
 | `TEST/auditoria.test.js` | Errores, avisos, `SEP`, `DIG`, declaraciones y cadenas | **21/21** |
 | `TEST/rutinas.test.js` | Tamaños reales del runtime en UNPK y PKD | **6/6** |
 | `TEST/monitor.test.js` | Monitor de teletipo `R`/`A`/`C`, 176 palabras, `.lstb` y ejecución en campo 0 | **12/12** |
-| `TEST/corpus.test.js` | Paridad contra `CODE/LEAL/*.out.txt`; los programas de campo 0 que ahora caben se informan como mejora | **31/37**, 6 omitidas |
+| `TEST/corpus.test.js` | Paridad de `CODE/LEAL-B` y `CODE/LEAL-B/JUEGOS` contra el papel de referencia de `CODE/LEAL-A`: 38 raíces y 46 juegos, todos ejecutados | **84/84** |
 
-Total: **299/305 pruebas OK · 6 omitidas · 13/13 suites**.
+Total: **382/382 pruebas OK · 0 omitidas · 13/13 suites**.
 
 Hitos verificados:
 
@@ -162,7 +163,7 @@ Hitos verificados:
 - El eco es siempre del programa: en el monitor lo hace `ECHO_CH` y en LEAL `RT_GETCHAR`. El Ricoh no imprime localmente lo que se teclea, así que cada carácter aparece una sola vez.
 - La suite del monitor verifica `R`, `A` y `C` sobre la Ricoh, incluido el salto indirecto a `ALT` con parada `AP`.
 - El runtime LEAL-B mide **3296** palabras UNPK y **3308** PKD, contando solo palabras emitidas.
-- El corpus heredado conserva la salida de **31 programas** tras normalizar las diferencias deliberadas de B; **3** siguen sin caber en el campo 0 (`CALENDAR`, `KINEMA`, `MULTMATRIX`) y **3** dependen de códigos ITA2 del 201-A.
+- El corpus conserva la salida de los **84 programas** (38 raíces y 46 juegos) tras normalizar las diferencias deliberadas de B; ningún programa queda fuera por capacidad del campo 0 ni por códigos ITA2.
 
 ## Entrega
 
@@ -172,7 +173,7 @@ La última release congelada es la **0.1.8**, en [`DONE/CIDcoder-B_8.html`](DONE
 |---|---|
 | Tamaño | 771 518 bytes |
 | SHA-256 | `767B5C3F69604AE33D43CCB3AAF6F027037CC2178839BDBD97C5622F33BC533E` |
-| Pruebas | **299/305 OK · 6 omitidas · 13/13 suites** |
+| Pruebas | **299/305 OK · 6 omitidas · 13/13 suites** (resultado de 0.1.8; la versión de trabajo `_9` da **382/382 OK · 0 omitidas**) |
 
 Entregas anteriores: **0.1.7** ([`DONE/CIDcoder-B_7.html`](DONE/CIDcoder-B_7.html), `TIT` sin salto), **0.1.6** (cinta de 8 canales), **0.1.5** (eco del teletipo), **0.1.4** (optimización de monitores), **0.1.3** (auditoría `LAC`), **0.1.2** (monitor de teletipo) y **0.1.1** (primera entrega; rótulo interno `0.2.1`). Los detalles están en [`changelog.md`](changelog.md) y la verificación en [`DONE/README.md`](DONE/README.md).
 
@@ -180,9 +181,11 @@ Entregas anteriores: **0.1.7** ([`DONE/CIDcoder-B_7.html`](DONE/CIDcoder-B_7.htm
 
 - **[Proyecto CIDcoder-B](DOC/PROYECTO-CIDcoder-B.md)** — decisiones, arquitectura, fases y criterios de aceptación.
 - **[Código interno](DOC/CODIGO-INTERNO.md)** — el CI, su uso por LEAL y por la CID 201-B, con puntos de revisión.
+- **[Palabras clave](DOC/PALABRAS-CLAVE.md)** — mnemónicos de LEN-B y palabras reservadas de LEAL-B, con sus códigos.
 - **[Auditoría y limpieza de LAC](DOC/GUIA-AUDITORIA-LAC.md)** — método, checklist y resultados de la limpieza del monitor y del compilador.
 - **[Optimización de los monitores](DOC/ANALISIS-OPTIMIZACION-MONITORES.md)** — medición 333→272, comparación con la 201-A y presupuesto para los ocho campos.
 - **[Eco del teletipo](DOC/GUIA-ECO-TELETIPO.md)** — decisión, implementación en monitor y runtime, y validación con las suites.
+- **[Autoíndices del PDP-8](DOC/PDP8-AUTOINDICES-ESTUDIO.md)** — mecanismo, catálogo de técnicas, uso histórico y criterios para la fase B.
 - **[Pruebas](TEST/README.md)** — suites, normalización del corpus y cómo ejecutarlas.
 - **[Cambios](changelog.md)** — historial único, del más reciente al más antiguo.
 - **Ayuda integrada** — referencia de LEN-B y LEAL-B en el editor.
@@ -190,9 +193,9 @@ Entregas anteriores: **0.1.7** ([`DONE/CIDcoder-B_7.html`](DONE/CIDcoder-B_7.htm
 ## Hoja de ruta
 
 1. **Monitor de toda la memoria:** versión para los ocho campos y versión del «Última Página» de la consola CODEC. La base de 0.1.6 deja **101 palabras libres** en las páginas 29–31 (42 + 38 + 21); el diseño del núcleo compartido está pendiente de decisión.
-2. **Autoíndices:** convertir solo las rutinas más rentables (`PCA`, `MDI`, `LCA`, `PUTSTR` *packed*); `CIC`/`REP` requiere análisis de flujo. Análisis completo en `DOC/AUTOINDICES-ANALISIS.md`.
-3. **Capacidad del campo 0:** el layout denso de 0.1.8 ya admite 11 de los 14 programas antes imposibles; quedan `CALENDAR`, `KINEMA` y `MULTMATRIX`. Si se decide, reducir el runtime o mover datos.
-4. **Flotantes de 36 bits:** revisar el layout de escalares cuando se defina el formato; no implementar antes.
+2. **Autoíndices:** convertir solo las rutinas más rentables (`PCA`, `MDI`, `LCA`, `PUTSTR` *packed*); `CIC`/`REP` requiere análisis de flujo. Catálogo de técnicas en `DOC/PDP8-AUTOINDICES-ESTUDIO.md`; análisis de candidatos en `DOC/AUTOINDICES-ANALISIS.md`.
+3. **Capacidad del campo 0:** con el layout denso y el optimizador de punteros, los 84 programas del corpus actual caben y se comparan. Queda como margen de ingeniería reducir el runtime o mover datos si se añaden programas mayores.
+4. **UAB:** fases 1 y 2 implementadas. Queda documentar la semántica de `ABIAO` (`6571`) y `ABMAD` (`6577`), que hoy se reconocen sin efecto.
 5. **Lectura de cinta de 8 canales:** interpretar el enlace (bit 13) como fin de palabra y validar el algoritmo de lectura del lector FS-751 y del perforador DT-105.
 
 ## Créditos
