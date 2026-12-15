@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>CIDcoder-B (0.1.8)</title>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>CIDcoder-B (0.1.9)</title>
 <style>
 :root{--bg:#0d1117;--panel:#171d24;--border:#2c3946;--text:#d7e6d7;--green:#58d878;--amber:#ffb64d;--lg:#e9ffe9;--lw:#fff;--kw:#00469F;--num:#4C4CC8;--cm:#007000;--er:#ff5c5c;--bt:#43505c;--bb:#212a33;--mn:Consolas,"Cascadia Mono","Courier New",monospace;--lh:20px;--tb:#d9cfb8}
 *{box-sizing:border-box}
@@ -810,7 +810,7 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
 
         /* ═══ CÓDIGO INTERNO CI (CID 201-B) ═══
            La autoridad es CORE201B.asciiToCi / CI_TO_ASCII, copiada del
-           emulador CID201B_17.html. 6 bits por carácter; terminador de
+           emulador CID201B_19_1.html. 6 bits por carácter; terminador de
            texto CI 36 = 0o44. */
         const CI_END = 0o44;          // fin de texto (CI 36)
         const CI_CR = 0o36;           // retorno de carro (CI 30)
@@ -828,8 +828,14 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
         function ciCodeOfChar(ch) {
             if (ch === "\r") return CI_CR;
             if (ch === "\n") return CI_LF;
-            const up = ch.toUpperCase();
-            const code = ASCII_CI[ch] !== undefined ? ASCII_CI[ch] : (ASCII_CI[up] !== undefined ? ASCII_CI[up] : ASCII_CI[ch.charCodeAt(0)]);
+            /* Buscar siempre por código ASCII. Antes se probaba ASCII_CI[ch]
+             * con el carácter como clave: '9' coincidía con la clave 9 de la
+             * tabla (TAB) y todo '9' de un TIT se imprimía como tabulador. */
+            let code = ASCII_CI[ch.charCodeAt(0)];
+            if (code === undefined) {
+                const up = ch.toUpperCase();
+                if (up !== ch) code = ASCII_CI[up.charCodeAt(0)];
+            }
             return code === undefined ? null : code;
         }
         function encodeCiText(text, onSkip = null) {
@@ -1672,7 +1678,13 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
             // la tabla completa y ya no es válido).
             let p0Used = 0;
             for (const row of chk.rows) if (row.abs < 0o200) p0Used = Math.max(p0Used, row.abs + 1);
-            if (placement) { placement.p0Used = p0Used; placement.p0Free = 0o200 - p0Used; }
+            if (placement) {
+                placement.p0Used = p0Used;
+                placement.p0Free = 0o200 - p0Used;
+                placement.jptrCount = kept.length;
+                placement.jptrEnd = tblStart + kept.length;
+                placement.jptrOverflow = placement.jptrEnd > 0o200;
+            }
             return { text: textOut, direct: direct.size, before: table.length, after: kept.length, p0Used };
         }
 
@@ -1682,6 +1694,30 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
         // 0.1.8: layout denso de página 0. Las escalares usan 0000-0007 y 0020+;
         // 0010-0017 queda para autoíndices y constantes de solo lectura directa.
         const PAGE0_LOW = 0o000, PAGE0_LOW_END = 0o010, PAGE0_AI = 0o010, PAGE0_AI_END = 0o020, PAGE0_HIGH = 0o020;
+        // Variables de página 0 que el runtime puede omitir si el código emitido
+        // (cuerpo + subrutinas + rutinas runtime) no las referencia. Se escanea
+        // el texto ya emitido, no una lista de dependencias a mano.
+        const P0_RT_NAMES = [
+            "PARM", "TLO", "THI", "RLO", "RHI", "TNUM", "TCH", "TDIG", "TQ",
+            "TFLAG", "TPTR", "IDXPTR", "TCTR", "TSTR", "TLCMODE", "TPCA_MODE",
+            "TD0", "TD1", "TD2", "TD3", "TD4", "TD5", "TD6", "TD7", "TD8",
+            "PF_S0", "PF_S1", "PF_S2", "FMT_M", "FMT_N", "LECOVF"
+        ];
+        function scanP0Use(text) {
+            const names = new Set();
+            // En el listado LEN-B el comentario empieza con "/" (también se acepta "//").
+            // Sin quitar comentarios, una palabra citada en una anotación contaría como uso.
+            const clean = String(text || "").replace(/\/\/[^\n]*/g, "").replace(/\/[^\n]*/g, "");
+            for (const n of P0_RT_NAMES) if (new RegExp(`\\b${n}\\b`).test(clean)) names.add(n);
+            // PARM puede direccionarse con desplazamiento (PARM+2, PARM+3): el área
+            // debe cubrir el offset máximo realmente referenciado.
+            let parm = 0;
+            const re = /\bPARM(?:\+(\d+))?\b/g;
+            let m;
+            while ((m = re.exec(clean))) parm = Math.max(parm, m[1] ? parseInt(m[1], 10) + 1 : 1);
+            return { names, parm };
+        }
+        function scanP0Names(text) { return scanP0Use(text).names; }
         const RT_PAGES = { RT_GETCHAR: 0o200, RT_IMPRDIG: 0o210, RT_ESP: 0o240, RT_LIN: 0o270, RT_PUTSTR: 0o310, RT_ABS24: 0o400, RT_NEG: 0o440, RT_NEG_FLT: 0o265, RT_PEN: 0o560, RT_EAB: 0o500, RT_LEC_INT: 0o1000, RT_LEC_CORE: 0o1040, RT_LEC_X10: 0o1100, RT_LEC_FF: 0o1070, RT_PER_INT: 0o1200, RT_PER_DIGITS: 0o1740, RT_PER_FLT: 0o1700, RT_PER_DISPATCH: 0o1710, RT_PER_CORE: 0o1720, RT_PER_DIG: 0o1730, RT_LCA_UNPACKED: 0o1400, RT_PCA_UNPACKED: 0o1600, RT_LCA_PACKED: 0o1400, RT_PCA_PACKED: 0o1600, RT_MUL_INT: 0o2000, RT_DIV_INT: 0o2200, RT_MDI_UNPACKED: 0o2300, RT_MDI_PACKED: 0o2300, RT_MID_UNPACKED: 0o2400, RT_MID_PACKED: 0o2400, RT_ADD24: 0o2500, RT_SUB24: 0o2520, RT_ADDT: 0o2540, RT_SUBT: 0o2560, RT_SHIFT_R: 0o2555, RT_SHIFT_L: 0o2575, RT_NORM24: 0o2620, RT_UNPACK_FLT: 0o2700, RT_PACK_FLT: 0o2730, RT_ALIGN_FLT: 0o2770, RT_NOR: 0o3000, RT_FPREP: 0o3020, RT_FADD: 0o3040, RT_FSUB: 0o3100, RT_FMUL: 0o3160, RT_FDIV: 0o3200, RT_FAB: 0o540, RT_FRA: 0o640, RT_F2I: 0o3300, RT_FSGN: 0o3320, RT_EDESB: 0o3340, RT_EDIV0: 0o3360, RT_EPERIF: 0o3370, RT_RAC: 0o3400, RT_EXP: 0o3420, RT_EXP_POLY: 0o3440, RT_LNE: 0o3460, RT_LNE_POLY: 0o3500, RT_INV: 0o3520, RT_LOG: 0o3540, RT_SEN: 0o3560, RT_SEN_POLY: 0o3600, RT_COS: 0o3620, RT_COS_POLY: 0o3640, RT_ACT: 0o3660, RT_ACT_POLY: 0o3700};
             const RT_DEPS = { RT_PER_INT: ["RT_IMPRDIG", "RT_NEG"], RT_PER_FLT: ["RT_UNPACK_FLT", "RT_F2I", "RT_PER_INT", "RT_IMPRDIG", "RT_ADD24", "RT_SHIFT_L", "RT_SHIFT_R"], RT_PER_DISPATCH: ["RT_PER_FLT", "RT_PER_CORE"], RT_PER_CORE: ["RT_UNPACK_FLT", "RT_SHIFT_L", "RT_SHIFT_R", "RT_PER_DIG"], RT_PER_DIG: ["RT_IMPRDIG"], RT_LEC_INT: ["RT_GETCHAR", "RT_NEG"], RT_LEC_CORE: ["RT_GETCHAR"], RT_LEC_X10: [], RT_LEC_FF: ["RT_LEC_CORE", "RT_PACK_FLT", "RT_FDIV", "RT_NEG_FLT", "RT_EDESB"], RT_MUL_INT: ["RT_ABS24", "RT_EDESB", "RT_NEG"], RT_DIV_INT: ["RT_ABS24", "RT_EDIV0", "RT_NEG"], RT_ADDT: ["RT_EDESB"], RT_SUBT: ["RT_EDESB"], RT_EAB: ["RT_NEG"], RT_PEN: ["RT_UNPACK_FLT", "RT_SHIFT_R", "RT_SHIFT_L", "RT_PACK_FLT"], RT_LCA_UNPACKED: ["RT_GETCHAR"], RT_LCA_PACKED: ["RT_GETCHAR"], RT_ALIGN_FLT: ["RT_SHIFT_R"], RT_PACK_FLT: ["RT_NORM24", "RT_EDESB"], RT_EDESB: ["RT_PUTSTR"], RT_EDIV0: ["RT_PUTSTR"], RT_EPERIF: ["RT_PUTSTR"], RT_NOR: ["RT_PACK_FLT"], RT_FPREP: ["RT_UNPACK_FLT"], RT_FADD: ["RT_FPREP", "RT_ALIGN_FLT", "RT_ADD24", "RT_SUB24", "RT_PACK_FLT"], RT_FSUB: ["RT_FADD"], RT_F2I: ["RT_UNPACK_FLT", "RT_SHIFT_R", "RT_EDESB"], RT_FMUL: ["RT_FPREP", "RT_MUL_INT", "RT_ADD24", "RT_SHIFT_L", "RT_SHIFT_R", "RT_PACK_FLT"], RT_FDIV: ["RT_FPREP", "RT_ADD24", "RT_NEG", "RT_PACK_FLT", "RT_EDIV0"], RT_FRA: ["RT_PEN", "RT_FSUB"], RT_RAC: ["RT_UNPACK_FLT", "RT_PACK_FLT", "RT_SHIFT_R", "RT_FDIV", "RT_FADD", "RT_FMUL", "RT_EDESB"], RT_EXP: ["RT_EXP_POLY", "RT_FMUL", "RT_FADD", "RT_FSUB", "RT_PEN", "RT_F2I", "RT_UNPACK_FLT", "RT_PACK_FLT"], RT_EXP_POLY: ["RT_FMUL", "RT_FADD"], RT_LNE: ["RT_LNE_POLY", "RT_SUB24", "RT_UNPACK_FLT", "RT_PACK_FLT", "RT_FADD", "RT_FDIV", "RT_FMUL", "RT_NOR", "RT_EDESB"], RT_LNE_POLY: ["RT_FMUL", "RT_FADD"], RT_INV: ["RT_FDIV"], RT_LOG: ["RT_LNE", "RT_FDIV"], RT_SEN: ["RT_SEN_POLY", "RT_FMUL", "RT_FADD", "RT_FSUB", "RT_PEN", "RT_F2I", "RT_NEG_FLT"], RT_SEN_POLY: ["RT_FMUL", "RT_FADD"], RT_COS: ["RT_COS_POLY", "RT_FMUL", "RT_FADD", "RT_FSUB", "RT_PEN", "RT_F2I", "RT_NEG_FLT"], RT_COS_POLY: ["RT_FMUL", "RT_FADD"], RT_ACT: ["RT_ACT_POLY", "RT_FAB", "RT_UNPACK_FLT", "RT_INV", "RT_FMUL", "RT_FADD", "RT_FSUB", "RT_FDIV", "RT_RAC", "RT_NEG_FLT"], RT_ACT_POLY: ["RT_FMUL", "RT_FADD"],};
         class C {
@@ -3154,7 +3190,7 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                         src.length = _fin + 1;
                     }
                 }
-                this.strPacked = !!strPacked; this.titSavings = 0; this.intVars = {}; this.floatVars = {}; this.nextVar = this.targetB ? PAGE0_HIGH : PAGE0_VARS; this.nextVarLow = this.targetB ? PAGE0_LOW : null; this.nextArr = 0o4000; this.labels = {}; this.refMax = 1; this.usedRt = new Set(); this.lines = []; this.consts = {}; this.cicStack = []; this.subInProg = null; this.subBufs = {}; this.subRec = {}; this.subEmi = {}; this.subDecl = new Set(); this.usedCtrs = new Set(); this.usedK1 = false; this._uid = 0; this.intPtrs = {}; this.userLabels = new Set(); this.intPtrFirstLine = {}; this.warnings = []; this.usesCommonFacility = false; this._autoIdx = {}; this._autoIdxNext = 0; this._lowConstNames = new Set();
+                this.strPacked = !!strPacked; this.titSavings = 0; this.intVars = {}; this.floatVars = {}; this.nextVar = this.targetB ? PAGE0_HIGH : PAGE0_VARS; this.nextVarLow = this.targetB ? PAGE0_LOW : null; this.nextArr = 0o4000; this.labels = {}; this.refMax = 1; this.usedRt = new Set(); this.lines = []; this.consts = {}; this.cicStack = []; this.subInProg = null; this.subBufs = {}; this.subRec = {}; this.subEmi = {}; this.subDecl = new Set(); this.usedCtrs = new Set(); this.usedK1 = false; this._uid = 0; this.intPtrs = {}; this.userLabels = new Set(); this.intPtrFirstLine = {}; this.warnings = []; this.usesCommonFacility = false; this._autoIdx = {}; this._autoIdxNext = 0; this._lowConstNames = new Set(); this._rtP0Use = new Set(); this._rtParmWords = 0; this._bodyScanText = "";
                 if (_finWarnLine) this.warn(_finWarnLine, "FIN detiene el compilador: se ignora el texto que sigue");
                 this._usesLecInt = false;
                 this._usesLecFloat = false;
@@ -3326,6 +3362,9 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                 this.trackPC = false;
                 if (this.subInProg !== null) throw new LEALCompileError(`Subrutina ${this.subInProg} sin FRU`, this.curLn);
                 const progBuf = this.lines; this.lines = saved;
+                // Texto real del programa (cuerpo + subrutinas) para decidir qué variables
+                // de página 0 se reservan. El runtime nunca usa nombres de variables del usuario.
+                this._bodyScanText = progBuf.join("\n") + "\n" + Object.values(this.subBufs).flat().join("\n");
                 let ch = true; while (ch) { ch = false; for (const fn of [...this.usedRt]) { const d = RT_DEPS[fn] || []; for (const x of d) { if (!this.usedRt.has(x)) { this.usedRt.add(x); ch = true } } } }
                 if (this.usedRt.has("RT_LEC_INT") && this.usedRt.has("RT_LEC_CORE")) this.usedRt.add("RT_LEC_X10");
                 if (this.usedRt.has("RT_MUL_INT") || this.usedRt.has("RT_DIV_INT")) this.usedRt.add("RT_ABS24");
@@ -3388,28 +3427,15 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                 const _jptrStart = _runtimeStart + _dataSize;
                 const _nPtrsF = Object.keys(this.intPtrs).length;
                 // La tabla de punteros vive en página 0 y las rutinas de runtime
-                // comienzan en 0200. Si la tabla no termina antes de 0200, no hay
-                // hueco: se informa como desbordamiento de página 0 (no como
-                // solapamiento interno del ensamblador).
-                if (_nPtrsF > 0 && _jptrStart + _nPtrsF > 0o200) {
-                    throw new LEALCompileError(
-                        `Página 0 desborda: la tabla de punteros (0o${_jptrStart.toString(8)}..0o${(_jptrStart + _nPtrsF - 1).toString(8)}) ` +
-                        `no cabe antes de 0200, donde empiezan las rutinas de runtime. ` +
-                        `Reduzca variables escalares, datos de página 0 o etiquetas/saltos. ` +
-                        `(En CIDcoder-B 0010-0017 son para autoíndices/constantes directas; las escalares usan 0000-0007 y 0020+.)`,
-                        this.curLn
-                    );
-                }
-                // La tabla de punteros se emite en página 0, pero el post-pass puede
-                // purgarla/reubicarla. Antes de eso no puede invadir el cuerpo: con el
-                // layout compacto el cuerpo puede empezar en 0o200.
-                if (_nPtrsF > 0 && _jptrStart + _nPtrsF > _bodyStart) {
-                    throw new LEALCompileError(
-                        `Página 0: la tabla de punteros (0o${_jptrStart.toString(8)}..0o${(_jptrStart + _nPtrsF - 1).toString(8)}) ` +
-                        `invade el cuerpo en 0o${_bodyStart.toString(8)}. Reduzca etiquetas/saltos o el uso de VAS/CRU/FRU.`,
-                        this.curLn
-                    );
-                }
+                // comienzan en 0200. Si la tabla no termina antes de 0200, no se
+                // lanza el error aquí: _optimizeBPage0Ptrs (en el wrapper de
+                // LEALCompiler.compile) intenta convertir los saltos lejanos en
+                // directos y reducir la tabla. Solo si el post-pass no puede se
+                // informa como desbordamiento de página 0.
+                _place.jptrStart = _jptrStart;
+                _place.jptrCount = _nPtrsF;
+                _place.jptrEnd = _jptrStart + _nPtrsF;
+                _place.jptrOverflow = _nPtrsF > 0 && _jptrStart + _nPtrsF > 0o200;
                 this.emit(""); this.emit(`        *${this.o4(_bodyStart)}`); this.emit("/ --- Cuerpo del programa ---"); this.emit(""); for (const l of progBuf) this.emit(l);
                 if (_place.subBaseSize > 0) { this.emit(""); this.emit(`        *${this.o4(_place.subBase)}`); this.emit("/ --- Subrutinas de usuario ---"); for (const n of Object.keys(this.subBufs).sort((a, b) => a - b)) for (const l of this.subBufs[n]) this.emit(l) }
                 for (const name of _place.rtRoutines) { if (this.usedRt.has(name)) { this.emit(""); this.emit(`        *${this.o4(_place.bases[name])}`); this.emit(`/ --- ${name} ---`); this[this._nameMap[name]]() } }
@@ -3505,6 +3531,11 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
             }
             emitData(startAddr) {
                 const u = this.usedRt;
+                // Variables de página 0 realmente referenciadas por el código que se emite:
+                // rutinas runtime medidas en _placeRoutines + cuerpo y subrutinas del usuario.
+                const _p0Use = new Set(this._rtP0Use || []);
+                const _bodyUse = scanP0Use(this._bodyScanText || "");
+                for (const n of _bodyUse.names) _p0Use.add(n);
                 let _maxVasArgs = 0;
                 for (const [_n, _recs] of Object.entries(this.subRec)) {
                     const _emis = this.subEmi[_n] || [];
@@ -3517,7 +3548,9 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                         this.curLn
                     );
                 }
-                const _parmWords = Math.max(4, 2 * _maxVasArgs);
+                // PARM se dimensiona al uso real: cuerpo/subrutinas/rutinas y stubs.
+                // Antes se reservaban siempre 4 palabras aunque solo se usara PARM:PARM+1.
+                const _parmWords = Math.max(2, 2 * _maxVasArgs, _bodyUse.parm, this._rtParmWords || 0);
                 // Fase 2 (_51.2): constantes de un solo consumidor se emiten al final
                 // de su rutina (en su propia página), igual que TD9..TD13/rac_*.
                 const _movedConsts = new Set();
@@ -3585,10 +3618,12 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                 if (u.has("RT_IMPRDIG") && !this.targetB) this.emit("K_TABDIGCOD, TABDIGCOD   / puntero a tabla dígito → código Murray");
                 if (u.has("RT_PER_INT") || u.has("RT_PER_FLT")) this.emit("K_TABPOW10,  TABPOW10    / puntero a tabla de potencias de 10 (24 bits)");
                 if (u.has("RT_PER_DIG")) this.emit("K_TABPOW10C, TABPOW10C   / puntero a tabla de complementos 2^36-10^k (3 limbos de 12 bits)");
-                this.emit("");
-                this.emit(`/ === Área de paso de parámetros (${_parmWords} palabras) ===`);
-                this.emit("PARM,   0000                    / argumentos de E/S y subrutinas");
-                for (let i = 1; i < _parmWords; i++)this.emit("        0000");
+                if (_p0Use.has("PARM")) {
+                    this.emit("");
+                    this.emit(`/ === Área de paso de parámetros (${_parmWords} palabras) ===`);
+                    this.emit("PARM,   0000                    / argumentos de E/S y subrutinas");
+                    for (let i = 1; i < _parmWords; i++)this.emit("        0000");
+                }
                 this.emit("");
                 this.emit("/ === Variables de trabajo del runtime ===");
                 const rtVars = [
@@ -3611,46 +3646,31 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                     ["TD1", "temporal auxiliar TD1"],
                     ["TD2", "temporal auxiliar TD2"],
                     ["TD3", "temporal auxiliar TD3"]];
-                // Emisión condicional: una variable solo se reserva si alguna rutina
-                // emitida la referencia. Las condiciones siguen el cierre de RT_DEPS.
-                const _hasArr = Object.values(this.intVars).some(v => v[1] > 0) || Object.values(this.floatVars).some(v => v[1] > 0);
-                const _rtCond = {
-                    TFLAG: u.has("RT_PER_INT") || u.has("RT_PER_DIG") || u.has("RT_LEC_CORE"),
-                    TCTR: u.has("RT_PER_DIG") || u.has("RT_LEC_FF") || u.has("RT_ESP"),
-                    IDXPTR: _hasArr,
-                    TLCMODE: !this.targetB && (u.has("RT_LCA_UNPACKED") || u.has("RT_LCA_PACKED")),
-                    TPCA_MODE: !this.targetB && (u.has("RT_PCA_UNPACKED") || u.has("RT_PCA_PACKED")),
-                };
-                for (const [s, c] of rtVars) { if (s in _rtCond && !_rtCond[s]) continue; this.emit(`${s}, 0000   / ${c}`); }
-                // TMP (PUTSTR packed) se queda en página 0.
-                if (u.has("RT_MDI_UNPACKED") || u.has("RT_MID_UNPACKED") || u.has("RT_MDI_PACKED") || u.has("RT_MID_PACKED") || u.has("RT_FMUL") || u.has("RT_FDIV") || u.has("RT_FADD") || u.has("RT_FSUB") || u.has("RT_PEN") || u.has("RT_PACK_FLT") || u.has("RT_ALIGN_FLT") || u.has("RT_PER_CORE") || u.has("RT_PER_DIG"))
+                // Emisión condicional: una variable solo se reserva si el texto emitido
+                // (cuerpo, subrutinas o rutinas runtime) la referencia de verdad.
+                for (const [s, c] of rtVars) if (_p0Use.has(s)) this.emit(`${s}, 0000   / ${c}`);
+                // TMP (PUTSTR packed) es local a su rutina: no ocupa página 0.
+                if (_p0Use.has("TD4"))
                     this.emit("TD4, 0000   / temporal auxiliar TD4 (MDI/MID unpacked+packed, FADD/FSUB/FMUL/FDIV, PEN, PACK, ALIGN, PER_CORE)");
-                if (u.has("RT_LEC_INT") || u.has("RT_LEC_CORE") || u.has("RT_FMUL") || u.has("RT_FDIV"))
+                if (_p0Use.has("TD5"))
                     this.emit("TD5, 0000   / temporal auxiliar TD5 (LEC dot flag/fracción, FMUL/FDIV)");
-                if (u.has("RT_LEC_CORE"))
+                if (_p0Use.has("LECOVF"))
                     this.emit("LECOVF, 0000    / bandera de saturación entera de LEC (1 = la parte entera no cabe)");
-                if (this.needFmt) {
-                    // FMT_M solo lo escribe DIG m,n; si no hay DIG, nadie lo lee ni lo escribe.
-                    if (this.needFmtM) this.emit(this.targetB ? "FMT_M,   0006   / dígitos enteros del campo floto DIG/PER (LEAL-B implícito 6)" : "FMT_M,   0004   / dígitos enteros del campo floto DIG/PER (precargada 4; dig(m,n) la ajusta)");
-                    this.emit(this.targetB ? "FMT_N,   0003   / dígitos tras el punto (LEAL-B implícito 3)" : "FMT_N,   0002   / dígitos tras el punto (precargada 2; satura a 1..5)");
-                }
-                // TD6/TD7/TD8 son compartidos por FMUL y FDIV: se quedan en página 0
-                // (condición u.has("RT_FMUL") || u.has("RT_FDIV")).
-                if (u.has("RT_FMUL") || u.has("RT_FDIV")) {
-                    for (const [s, c] of [
-                        ["TD6", "temporal FMUL/FDIV"],
-                        ["TD7", "temporal FMUL/FDIV"],
-                        ["TD8", "temporal FMUL/FDIV"],
-                    ]) this.emit(`${s}, 0000   / ${c}`);
-                }
+                // FMT_M solo lo escribe DIG m,n; si no hay DIG, nadie lo lee ni lo escribe.
+                if (_p0Use.has("FMT_M")) this.emit(this.targetB ? "FMT_M,   0006   / dígitos enteros del campo floto DIG/PER (LEAL-B implícito 6)" : "FMT_M,   0004   / dígitos enteros del campo floto DIG/PER (precargada 4; dig(m,n) la ajusta)");
+                if (_p0Use.has("FMT_N")) this.emit(this.targetB ? "FMT_N,   0003   / dígitos tras el punto (LEAL-B implícito 3)" : "FMT_N,   0002   / dígitos tras el punto (precargada 2; satura a 1..5)");
+                // TD6/TD7/TD8 son compartidos por FMUL y FDIV: se quedan en página 0.
+                for (const [s, c] of [
+                    ["TD6", "temporal FMUL/FDIV"],
+                    ["TD7", "temporal FMUL/FDIV"],
+                    ["TD8", "temporal FMUL/FDIV"],
+                ]) if (_p0Use.has(s)) this.emit(`${s}, 0000   / ${c}`);
                 // Solo el scratch exclusivo sin referencias cruzadas se mueve con su rutina
                 // (TD9..TD13 → RT_FMUL, rac_* → RT_RAC, TMP → RT_PUTSTR packed). PF_S0..S2
                 // se quedan en página 0: RT_PER_FLT mide 124 w y solo le quedaría 1 w de margen.
-                if (u.has("RT_PER_FLT")) {
-                    this.emit("PF_S0, 0000   / stash de v (palabra baja): per(v) flotante sobrevive a F2I/PER_INT");
-                    this.emit("PF_S1, 0000   / stash de v (palabra alta)");
-                    this.emit("PF_S2, 0000   / contador de dígitos-fracción del bucle de RT_PER_FLT (nunca en TD0: SHIFT_L/R lo usan como conteo)");
-                }
+                if (_p0Use.has("PF_S0")) this.emit("PF_S0, 0000   / stash de v (palabra baja): per(v) flotante sobrevive a F2I/PER_INT");
+                if (_p0Use.has("PF_S1")) this.emit("PF_S1, 0000   / stash de v (palabra alta)");
+                if (_p0Use.has("PF_S2")) this.emit("PF_S2, 0000   / contador de dígitos-fracción del bucle de RT_PER_FLT (nunca en TD0: SHIFT_L/R lo usan como conteo)");
                 this.emit("");
                 this.emit("/ === Contadores de ciclo CIC/REP ===");
                 for (let n = 1; n <= this.refMax; n++) if (this.usedCtrs.has(n)) this.emit(`CTR_${n}, 0000   / contador del ciclo CIC (${n})`);
@@ -8793,6 +8813,8 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                 const sizes = {};
                 const savedLines = this.lines;
                 const savedStrP = this.strPacked;
+                this._rtP0Use = new Set();
+                this._rtParmWords = 0;
                 let tableSize = 0;
                 try {
                     for (const name of rtRoutines) {
@@ -8806,12 +8828,22 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                             for (const m of [false, true]) {
                                 this.strPacked = m; this.lines = [];
                                 this[this._nameMap[name]]();
+                                // Solo el modo real cuenta para el uso de variables de página 0;
+                                // la variante de medida no se emite en el listado final.
+                                if (m === savedStrP) {
+                                    const _u = scanP0Use(this.lines.join("\n"));
+                                    for (const n of _u.names) this._rtP0Use.add(n);
+                                    this._rtParmWords = Math.max(this._rtParmWords, _u.parm);
+                                }
                                 mx = Math.max(mx, this._measureLines());
                             }
                             this.strPacked = savedStrP;   // crítico: el resto de rutinas se mide en el modo real
                             sizes[name] = mx;
                         } else {
                             this[this._nameMap[name]]();
+                            const _u = scanP0Use(this.lines.join("\n"));
+                            for (const n of _u.names) this._rtP0Use.add(n);
+                            this._rtParmWords = Math.max(this._rtParmWords, _u.parm);
                             sizes[name] = this._measureLines();
                         }
                     }
@@ -8822,6 +8854,8 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                     this.strPacked = savedStrP;
                     this.lines = savedLines;
                 }
+                // Los stubs (rutinas sin página propia) guardan los argumentos en PARM+2/3.
+                if (stubNames.length) { this._rtP0Use.add("PARM"); this._rtParmWords = Math.max(this._rtParmWords, 4); }
                 // FFD: ordenar por tamaño descendente, desempate por orden nominal
                 const rtSorted = [...rtRoutines].sort((a, b) => {
                     if (sizes[a] !== sizes[b]) return sizes[b] - sizes[a];
@@ -8900,11 +8934,29 @@ button.toggle.active{color:#baffd5;background:linear-gradient(180deg,#1f5c37,#0e
                         // las rutinas numéricas heredadas que aún emiten TAP LIP.
                         let textB = raw.replace(/TAP\s+LIP\b/g, "TAP").replace(/TLA\s+LIL\b/g, "TLA");
                         const placeB = c._lastPlacement || null;
-                        // Si la tabla de punteros invade el runtime (0200), intentar
-                        // convertir saltos lejanos a directos antes de entregar el texto.
-                        if (placeB && typeof placeB.p0Used === "number" && placeB.p0Used > 0o200) {
+                        // Si la tabla de punteros desborda 0200, intentar convertir
+                        // saltos lejanos a directos antes de entregar el texto. Si el
+                        // post-pass no logra reducirla, es un desbordamiento de página 0
+                        // (no debe llegar al ensamblador un texto con solapamiento).
+                        const _needPtrOpt = placeB && (placeB.jptrOverflow || (typeof placeB.p0Used === "number" && placeB.p0Used > 0o200));
+                        if (_needPtrOpt) {
                             const opt = _optimizeBPage0Ptrs(textB, placeB);
-                            if (opt) textB = opt.text;
+                            if (!opt) {
+                                const _js = (placeB.jptrStart != null) ? placeB.jptrStart : 0;
+                                const _jn = placeB.jptrCount || 0;
+                                const _range = _jn > 0
+                                    ? `la tabla de punteros (0o${_js.toString(8)}..0o${(_js + _jn - 1).toString(8)})`
+                                    : "la página 0";
+                                throw new LEALCompileError(
+                                    `Página 0 desborda: ${_range} no cabe antes de 0200 y la optimización de saltos no pudo reducirla. ` +
+                                    `Reduzca variables escalares, datos de página 0 o etiquetas/saltos. ` +
+                                    `(En CIDcoder-B 0010-0017 son para autoíndices/constantes directas; las escalares usan 0000-0007 y 0020+.)`,
+                                    c.curLn
+                                );
+                            }
+                            textB = opt.text;
+                            placeB.jptrOverflow = false;
+                            placeB.ptrOptimized = { direct: opt.direct, before: opt.before, after: opt.after };
                         }
                         return { ok: true, len1Text: textB, lenBText: textB, peepholeRemoved: 0, peepholeCombined: 0, warnings: c.warnings, entryPoint: (placeB && typeof placeB.bodyStart === "number") ? placeB.bodyStart : 0, titSavings: c.titSavings, placement: placeB, target: "lenb" };
                     }
@@ -9869,7 +9921,7 @@ DEL I IDX      / deposita AC en [[IDX]]
 SUM I PTR      / suma [[PTR]] a AC
 VEA @PTR       / forma equivalente a VEA I PTR</pre>
 <p>La indirección no se combina con el salto relativo: <code>VEA I +2</code> da «indirección no se combina con relativo».</p>
-<div class="helpNote"><b>Autoíndices:</b> si la dirección inicial de una indirección cae en <code>0010</code>…<code>0017</code> (página 0), el hardware incrementa esa celda después de usarla. El ensamblador avisa cuando detecta este caso. CIDcoder-B los reserva y no los usa en el código generado.</div>
+<div class="helpNote"><b>Autoíndices:</b> si la dirección inicial de una indirección cae en <code>0010</code>…<code>0017</code> (página 0), el hardware incrementa esa celda antes de usarla. El ensamblador avisa cuando detecta este caso. CIDcoder-B los reserva y no los usa en el código generado.</div>
 <h4>3.3 Punto de entrada</h4>
 <p>La primera directiva <code>*</code> fija la dirección desde la que arranca el ejecutor (<code>CP</code>). Si el fuente no tiene ninguna, el punto de entrada es <code>0000</code>. El ejemplo mínimo <code>*0200</code> hace que el programa se cargue y ejecute desde la página 2 del campo 0. Para el ejecutor de CIDcoder-B, las direcciones del fuente se escriben con cuatro dígitos (campo 0).</p>
 <h3>4. IRM</h3>
@@ -10658,7 +10710,7 @@ FIN</pre>
 <h2>CIDcoder-B</h2>
 <div class="about-version">Entorno de desarrollo y simulador para la CID 201-B</div>
 <div class="about-row"><span class="about-lbl">Proyecto</span><span class="about-val">CIDcoder-B</span></div>
-<div class="about-row"><span class="about-lbl">Versión</span><span class="about-val">0.1.8</span></div>
+<div class="about-row"><span class="about-lbl">Versión</span><span class="about-val">0.1.9</span></div>
 
 <div class="about-row"><span class="about-lbl">Fecha</span><span class="about-val">19/Noviembre/2026</span></div>
 <div class="about-row"><span class="about-lbl">Autor</span><span class="about-val">MSZ</span></div>
@@ -10690,8 +10742,8 @@ FIN</pre>
         CORE201B — Núcleo de emulación CID 201-B
         Memoria: 8 campos × 4096 palabras (32 768). CP de 12 bits (página +
         offset); el campo de instrucción vive en RCI. La autoridad de
-        comportamiento es CID201B_17.html (doCI/doCM/doCD/doCO/doCV,
-        resolveAddress, handleMicro y handleIO).
+        comportamiento es CID201B_19_1.html (doCI/doCM/doCD/doCO/doCV/CUAB,
+        resolveAddress, handleMicro, handleIO y la UAB fases 1 y 2).
         ══════════════════════════════════════════════════════════════════ */
         const CORE201B = (function () {
             const FIELDS = 8;
@@ -10699,6 +10751,21 @@ FIN</pre>
             const MEM_WORDS = FIELDS * WORDS_PER_FIELD;
             const MASK12 = 0xFFF;
             const TELE_CHAR_NS = 62.5e6;   // Ricoh 3000: 16 caracteres/s
+
+            // UAB: Registro de Estado (RE) de 12 bits y acumulador de 36 bits.
+            const RE_OVERFLOW = 0x001;
+            const RE_DIV0     = 0x002;
+            const RE_FLOAT    = 0x004;
+            const RE_FORMAT   = 0x008;
+            const RE_UNDER    = 0x010;
+            const RE_FMT_BIT  = 0x020;
+            const RE_RCD      = 0x040;
+            const RE_TRAP     = 0xF80;  // bits 7-11
+            const RE_ERR_MASK = 0x00F;  // solo los errores 0-3 encienden el indicador
+            const UAB_MASK36  = (1n << 36n) - 1n;
+            const UAB_MANT_MASK = (1n << 27n) - 1n;  // magnitud de la mantisa (D4)
+            const UAB_MANT_MOD  = 1n << 27n;
+            const UAB_MANT_HIGH = 1n << 26n;         // bit normalizado de la mantisa
 
             // Tabla CI (0–63) → ASCII, copiada del emulador (autoridad).
             const CI_TO_ASCII = [
@@ -10726,6 +10793,8 @@ FIN</pre>
                 EN: 0, AC: 0, RM: 0, CP: 0, RCD: 0, RCI: 0, RNI: 0, RVI: 0,
                 memory: new Uint16Array(MEM_WORDS),
                 power: false, enlacePower: false,
+                // UAB conectada por omisión, como en CID201B_19_1.html.
+                uabPresent: true,
                 running: false, halted: false, armed: false,
                 cycle: 'CI', powerState: 'APAGADO', altoType: null, violMem: false,
                 steps: 0, timeNs: 0, lastInstr: 0, lastInstrAbs: 0,
@@ -10747,6 +10816,16 @@ FIN</pre>
                 extX: 0, extY: 0, extZ: 0
             };
             const cb = { onPaper: null, onHalt: null, onState: null };
+
+            // La UAB es un periférico externo: su AC y su RE sobreviven al
+            // reset y al apagado de la CPU. `pending` guarda la instrucción
+            // con parámetro mientras se espera el ciclo CUAB.
+            const uab = {
+                AC: 0n,
+                RE: 0,
+                trapLocked: false,
+                pending: null
+            };
 
             function getSwitchValue() {
                 let v = 0;
@@ -10847,7 +10926,13 @@ FIN</pre>
                     st.cycle = 'CD';
                     return;
                 }
-                if (op === 6) handleIO(st.ir); else handleMicro(st.ir & MASK12);
+                if (op === 6) {
+                    // handleIO devuelve true cuando la UAB deja pendiente el
+                    // ciclo CUAB; en ese caso todavía no se programa el próximo.
+                    if (handleIO(st.ir)) return;
+                } else {
+                    handleMicro(st.ir & MASK12);
+                }
                 if (st.armed) scheduleNext();
             }
 
@@ -10913,6 +10998,19 @@ FIN</pre>
                 if (st.armed) scheduleNext();
             }
 
+            function doCUAB() {
+                // La UAB toma la dirección del operando de la palabra siguiente
+                // y deja el RCD de la CPU como estaba.
+                const pa = effectiveInstrAddr();
+                const param = st.memory[pa] & MASK12;
+                st.RM = param;
+                st.CP = mask12(st.CP + 1);
+                const pending = uab.pending;
+                uab.pending = null;
+                if (pending) executeUAB(pending.instr, param);
+                if (st.armed) scheduleNext();
+            }
+
             function stepCycle() {
                 if (!st.power || !st.armed) return;
                 switch (st.cycle) {
@@ -10923,6 +11021,7 @@ FIN</pre>
                     case 'CV': doCV(); break;
                     case 'INT1': doINT1(); break;
                     case 'INT2': doINT2(); break;
+                    case 'CUAB': doCUAB(); break;
                     default: scheduleNext(); break;
                 }
             }
@@ -11011,13 +11110,459 @@ FIN</pre>
                     st.AC = s & MASK12;
                     if (s > MASK12) st.EN = 1;
                 }
-                if (LIG) { st.interruptPending = false; st.EN = 0; }
+                if (LIG) {
+                    st.interruptPending = false;
+                    st.EN = 0;
+                    // La fuente histórica equipara LIG 7002 con ABLGE. Solo se
+                    // aplica a la UAB si el periférico está conectado; desconectado,
+                    // conserva su estado aislado (D15).
+                    if (st.uabPresent) {
+                        uab.AC = 0n;
+                        uabClearRE(false);
+                        st.interruptEnable = false;
+                    }
+                }
                 if (ORI) st.AC = mask12(st.AC | getSwitchValue());
+            }
+
+            /* =================================================================
+               UNIDAD ARITMÉTICA BINARIA (UAB) — fases 1 y 2
+               Portada de CID201B_19_1.html. El AC de la UAB es un BigInt de 36
+               bits; el AC de la CPU sigue siendo el número de 12 bits de st.AC.
+               ================================================================= */
+            function uabWrap(value, bits) {
+                return value & ((1n << BigInt(bits)) - 1n);
+            }
+
+            // Interpreta `bits` bits en complemento a dos.
+            function uabSigned(value, bits) {
+                const mod = 1n << BigInt(bits);
+                const v = value & (mod - 1n);
+                return (v & (mod >> 1n)) ? v - mod : v;
+            }
+
+            // Extiende un entero de `bits` bits al AC de 36 bits.
+            function uabSignExtend(value, bits) {
+                return uabWrap(uabSigned(value, bits), 36);
+            }
+
+            function uabFits(value, bits) {
+                const lim = 1n << BigInt(bits - 1);
+                return value >= -lim && value < lim;
+            }
+
+            function uabHasError() { return (uab.RE & RE_ERR_MASK) !== 0; }
+
+            function uabSetError(mask, instr) {
+                uab.RE = (uab.RE | mask) & 0xFFF;
+                if (!uab.trapLocked) {
+                    uab.RE = (uab.RE & ~RE_TRAP) | ((instr & 0x1F) << 7);
+                    uab.trapLocked = true;
+                }
+            }
+
+            function uabSetUnderflow() {
+                // El underflow deja el AC de la UAB a cero, pero no es error
+                // ni carga la trampa (decisión D2).
+                uab.RE = (uab.RE | RE_UNDER) & 0xFFF;
+                uab.AC = 0n;
+            }
+
+            function uabClearRE(keepFormat) {
+                uab.RE = keepFormat ? (uab.RE & RE_FMT_BIT) : 0;
+                uab.trapLocked = false;
+            }
+
+            function uabTrap() { return (uab.RE >> 7) & 0x1F; }
+
+            function uabBase(param) {
+                return ((st.RCD & 0x7) << 12) | (param & 0xFFF);
+            }
+
+            function uabNoteCrossing(base, count) {
+                if ((((base + count - 1) & 0x7FFF) >> 12) !== ((base & 0x7FFF) >> 12)) {
+                    uab.RE = (uab.RE | RE_RCD) & 0xFFF;
+                }
+            }
+
+            // Lee little-endian desde (RCD<<12)|dirección. Las palabras
+            // consecutivas envuelven al llegar al final de la memoria y el
+            // cruce enciende RE bit 6.
+            function uabReadWords(base, count) {
+                let value = 0n;
+                for (let i = 0; i < count; i++) {
+                    value |= BigInt(st.memory[(base + i) & 0x7FFF] & 0xFFF) << BigInt(12 * i);
+                }
+                uabNoteCrossing(base, count);
+                return value;
+            }
+
+            function uabWriteWords(base, count, value) {
+                for (let i = 0; i < count; i++) {
+                    st.memory[(base + i) & 0x7FFF] = Number((value >> BigInt(12 * i)) & 0xFFFn);
+                }
+                uabNoteCrossing(base, count);
+            }
+
+            // Las operaciones enteras exigen que el AC esté en formato entero.
+            function uabRequireInteger(instr) {
+                if (uab.RE & RE_FMT_BIT) {
+                    uabSetError(RE_FORMAT, instr);
+                    return false;
+                }
+                return true;
+            }
+
+            function uabBinarySimple(instr, param, kind) {
+                if (!uabRequireInteger(instr)) return;
+                const b = uabSigned(uabReadWords(uabBase(param), 1), 12);
+                const a = uabSigned(uab.AC, 36);
+                const r = kind === 'add' ? a + b : kind === 'sub' ? a - b : a * b;
+                if (!uabFits(r, 12)) uabSetError(RE_OVERFLOW, instr);
+                uab.AC = uabSignExtend(r, 12);
+                uab.RE &= ~RE_FMT_BIT;
+            }
+
+            function uabDepositSimple(instr, param) {
+                if (!uabRequireInteger(instr)) return;
+                const a = uabSigned(uab.AC, 36);
+                if (!uabFits(a, 12)) uabSetError(RE_OVERFLOW, instr);
+                // Aunque no quepa, el depósito se realiza con los 12 bits bajos.
+                uabWriteWords(uabBase(param), 1, uabWrap(a, 12));
+                uab.AC = 0n;
+                uab.RE &= ~RE_FMT_BIT;
+            }
+
+            function uabBinaryDouble(instr, param, kind) {
+                if (!uabRequireInteger(instr)) return;
+                const b = uabSigned(uabReadWords(uabBase(param), 2), 24);
+                const a = uabSigned(uab.AC, 36);
+                const r = kind === 'add' ? a + b : kind === 'sub' ? a - b : a * b;
+                if (!uabFits(r, 24)) uabSetError(RE_OVERFLOW, instr);
+                uab.AC = uabSignExtend(r, 24);
+                uab.RE &= ~RE_FMT_BIT;
+            }
+
+            function uabDepositDouble(instr, param) {
+                if (!uabRequireInteger(instr)) return;
+                const a = uabSigned(uab.AC, 36);
+                if (!uabFits(a, 24)) uabSetError(RE_OVERFLOW, instr);
+                // Igual que ABDES: si no cabe, avisa pero deposita los 24 bits bajos.
+                uabWriteWords(uabBase(param), 2, uabWrap(a, 24));
+                uab.AC = 0n;
+                uab.RE &= ~RE_FMT_BIT;
+            }
+
+            /* -----------------------------------------------------------------
+               Flotantes de 36 bits (D4): mantisa 35..8 y exponente 7..0, ambos
+               signo-magnitud. El valor es (-1)^s * (M / 2^27) * 2^E.
+               ----------------------------------------------------------------- */
+
+            function uabFloatParts(raw) {
+                return {
+                    sign: ((raw >> 35n) & 1n) === 1n,
+                    m: (raw >> 8n) & UAB_MANT_MASK,
+                    e: (Number(raw & 0xFFn) & 0x80)
+                        ? -(Number(raw & 0x7Fn))
+                        : Number(raw & 0x7Fn)
+                };
+            }
+
+            function uabFloatRaw(negative, m, exponent) {
+                const sign = negative ? (1n << 35n) : 0n;
+                const exp = exponent < 0
+                    ? BigInt(0x80 | ((-exponent) & 0x7F))
+                    : BigInt(exponent & 0x7F);
+                return (sign | ((m & UAB_MANT_MASK) << 8n) | exp) & UAB_MASK36;
+            }
+
+            // Un flotante válido es cero (AC = 0) o tiene la mantisa normalizada.
+            function uabFloatIsNormalized(raw) {
+                if (raw === 0n) return true;
+                const m = (raw >> 8n) & UAB_MANT_MASK;
+                return m !== 0n && (m & UAB_MANT_HIGH) !== 0n;
+            }
+
+            function uabRequireFloat(instr) {
+                if (!(uab.RE & RE_FMT_BIT)) {
+                    uabSetError(RE_FORMAT, instr);
+                    return false;
+                }
+                if (!uabFloatIsNormalized(uab.AC)) {
+                    uabSetError(RE_FLOAT, instr);
+                    return false;
+                }
+                return true;
+            }
+
+            function uabReadFloat(instr, param) {
+                const raw = uabReadWords(uabBase(param), 3);
+                if (!uabFloatIsNormalized(raw)) {
+                    uabSetError(RE_FLOAT, instr);
+                    return null;
+                }
+                return raw;
+            }
+
+            function uabCommitFloat(raw) {
+                if (raw !== null) uab.AC = raw;
+                uab.RE = (uab.RE | RE_FMT_BIT) & 0xFFF;
+            }
+
+            // Ajusta la magnitud a 27 bits. Devuelve null si hubo overflow o
+            // underflow; en underflow deja el AC a cero (D6).
+            function uabNormalizeFloat(instr, negative, mag, exponent) {
+                while (mag >= UAB_MANT_MOD) { mag >>= 1n; exponent++; }
+                while (mag < UAB_MANT_HIGH) { mag <<= 1n; exponent--; }
+                if (exponent > 127) {
+                    uabSetError(RE_OVERFLOW, instr);
+                    return null;
+                }
+                if (exponent < -127) {
+                    uabSetUnderflow();
+                    return null;
+                }
+                return uabFloatRaw(negative, mag, exponent);
+            }
+
+            function uabAddFloat(instr, param, subtract) {
+                if (!uabRequireFloat(instr)) return;
+                const rawB = uabReadFloat(instr, param);
+                if (rawB === null) return;
+                const a = uabFloatParts(uab.AC);
+                const b = uabFloatParts(rawB);
+                const bSign = b.sign !== subtract;
+
+                if (a.m === 0n && b.m === 0n) { uabCommitFloat(0n); return; }
+                if (a.m === 0n) { uabCommitFloat(uabFloatRaw(bSign, b.m, b.e)); return; }
+                if (b.m === 0n) { uabCommitFloat(uabFloatRaw(a.sign, a.m, a.e)); return; }
+
+                // Alinea al mayor exponente y opera con mantisas con signo. La
+                // división de BigInt trunca hacia cero, como el resto de la UAB.
+                const exponent = Math.max(a.e, b.e);
+                let sa = a.sign ? -a.m : a.m;
+                let sb = bSign ? -b.m : b.m;
+                if (a.e < exponent) sa /= (1n << BigInt(exponent - a.e));
+                if (b.e < exponent) sb /= (1n << BigInt(exponent - b.e));
+
+                const sum = sa + sb;
+                if (sum === 0n) { uabCommitFloat(0n); return; }
+                const negative = sum < 0n;
+                const mag = negative ? -sum : sum;
+                uabCommitFloat(uabNormalizeFloat(instr, negative, mag, exponent));
+            }
+
+            function uabMultiplyFloat(instr, param) {
+                if (!uabRequireFloat(instr)) return;
+                const rawB = uabReadFloat(instr, param);
+                if (rawB === null) return;
+                const a = uabFloatParts(uab.AC);
+                const b = uabFloatParts(rawB);
+                if (a.m === 0n || b.m === 0n) { uabCommitFloat(0n); return; }
+
+                const negative = a.sign !== b.sign;
+                // (M1 * M2) / 2^27 deja una mantisa de 27 o 28 bits.
+                const mag = (a.m * b.m) >> 27n;
+                uabCommitFloat(uabNormalizeFloat(instr, negative, mag, a.e + b.e));
+            }
+
+            function uabDivideFloat(instr, param) {
+                if (!uabRequireFloat(instr)) return;
+                const rawB = uabReadFloat(instr, param);
+                if (rawB === null) return;
+                const a = uabFloatParts(uab.AC);
+                const b = uabFloatParts(rawB);
+
+                if (b.m === 0n) { uabSetError(RE_DIV0, instr); return; }
+                if (a.m === 0n) { uabCommitFloat(0n); return; }
+
+                const negative = a.sign !== b.sign;
+                // (M1 * 2^27) / M2 deja un cociente en (2^26, 2^28].
+                let mag = (a.m << 27n) / b.m;
+                let exponent = a.e - b.e;
+                if (mag >= UAB_MANT_MOD) { mag >>= 1n; exponent++; }
+                uabCommitFloat(uabNormalizeFloat(instr, negative, mag, exponent));
+            }
+
+            function uabDepositFloat(instr, param) {
+                if (!(uab.RE & RE_FMT_BIT)) {
+                    uabSetError(RE_FORMAT, instr);
+                    return;
+                }
+                uabWriteWords(uabBase(param), 3, uab.AC);
+                uab.AC = 0n;
+                uab.RE = (uab.RE | RE_FMT_BIT) & 0xFFF;
+            }
+
+            // ABPEN: parte entera del flotante a entero doble (truncando hacia cero).
+            // Si no cabe en 24 bits avisa y envuelve, como las operaciones enteras.
+            function uabFloatToDouble(instr) {
+                if (!(uab.RE & RE_FMT_BIT)) {
+                    uabSetError(RE_FORMAT, instr);
+                    return;
+                }
+                if (!uabFloatIsNormalized(uab.AC)) {
+                    uabSetError(RE_FLOAT, instr);
+                    return;
+                }
+                if (uab.AC === 0n) {
+                    uab.AC = 0n;
+                    uab.RE &= ~RE_FMT_BIT;
+                    return;
+                }
+
+                const f = uabFloatParts(uab.AC);
+                let ip;
+                if (f.e >= 27) ip = f.m << BigInt(f.e - 27);
+                else if (f.e >= 0) ip = f.m >> BigInt(27 - f.e);
+                else ip = 0n;
+                if (f.sign) ip = -ip;
+
+                if (!uabFits(ip, 24)) uabSetError(RE_OVERFLOW, instr);
+                uab.AC = uabSignExtend(ip, 24);
+                uab.RE &= ~RE_FMT_BIT;
+            }
+
+            // ABNOR: entero de 36 bits a flotante normalizado. El exponente máximo
+            // de una entrada de 36 bits es 36, así que no puede desbordar el rango.
+            function uabIntegerToFloat(instr) {
+                if (uab.RE & RE_FMT_BIT) {
+                    uabSetError(RE_FORMAT, instr);
+                    return;
+                }
+                const value = uabSigned(uab.AC, 36);
+                if (value === 0n) {
+                    uab.AC = 0n;
+                    uab.RE = (uab.RE | RE_FMT_BIT) & 0xFFF;
+                    return;
+                }
+
+                const negative = value < 0n;
+                const mag = negative ? -value : value;
+                let top = 0;
+                for (let v = mag; v > 1n; v >>= 1n) top++;
+                const exponent = top + 1;
+                const m = top > 26
+                    ? mag >> BigInt(top - 26)
+                    : mag << BigInt(26 - top);
+
+                uab.AC = uabFloatRaw(negative, m, exponent);
+                uab.RE = (uab.RE | RE_FMT_BIT) & 0xFFF;
+            }
+
+            function uabIsZero() { return uab.AC === 0n; }
+            function uabIsNegative() { return ((uab.AC >> 35n) & 1n) === 1n; }
+
+            // Recibe la instrucción 65xx ya decodificada. Devuelve true si deja
+            // pendiente el ciclo CUAB (instrucciones con parámetro).
+            function handleUAB(instr) {
+                const op = instr & 0xFFF;
+                switch (op) {
+                    // Operaciones con la dirección del operando en la palabra siguiente.
+                    case 0o6540: case 0o6541: case 0o6542: case 0o6543:
+                    case 0o6544: case 0o6545: case 0o6546: case 0o6547:
+                    case 0o6550: case 0o6551: case 0o6552: case 0o6553: case 0o6554:
+                        uab.pending = { instr: op };
+                        st.cycle = 'CUAB';
+                        return true;
+
+                    case 0o6557: // ABPPI: VEA a sí misma, sin pasar a ALTO.
+                        st.CP = st.icp & MASK12;
+                        break;
+
+                    case 0o6560: // ABLAC: 0 → AC; no cambia el bit de formato.
+                        uab.AC = 0n;
+                        break;
+
+                    case 0o6561: // ABSNE: salta si no hay error (bits 0-3).
+                        if (!uabHasError()) st.CP = mask12(st.CP + 1);
+                        break;
+
+                    case 0o6562: // ABSSC: salta si AC = 0.
+                        if (uabIsZero()) st.CP = mask12(st.CP + 1);
+                        break;
+                    case 0o6563: // ABSNC: salta si AC ≠ 0.
+                        if (!uabIsZero()) st.CP = mask12(st.CP + 1);
+                        break;
+                    case 0o6564: // ABSSN: salta si AC < 0.
+                        if (uabIsNegative()) st.CP = mask12(st.CP + 1);
+                        break;
+                    case 0o6565: // ABSNN: salta si AC ≥ 0.
+                        if (!uabIsNegative()) st.CP = mask12(st.CP + 1);
+                        break;
+                    case 0o6566: // ABSNP: salta si AC ≤ 0.
+                        if (uabIsZero() || uabIsNegative()) st.CP = mask12(st.CP + 1);
+                        break;
+                    case 0o6567: // ABSSP: salta si AC > 0.
+                        if (!uabIsZero() && !uabIsNegative()) st.CP = mask12(st.CP + 1);
+                        break;
+
+                    case 0o6570: // ABLGE: AC, RE e IE → 0; no borra la pendiente.
+                        uab.AC = 0n;
+                        uabClearRE(false);
+                        st.interruptEnable = false;
+                        break;
+
+                    case 0o6571: // ABIAO: diferida (D5); se reconoce sin efecto.
+                        break;
+
+                    case 0o6572: // ABTRE: RE OR AC → AC (RE solo ocupa 12 bits).
+                        uab.AC = (uab.AC | BigInt(uab.RE)) & UAB_MASK36;
+                        break;
+
+                    case 0o6573: // ABLRE: limpia RE excepto el bit de formato.
+                        uabClearRE(true);
+                        break;
+
+                    case 0o6574: // ABCIN: activa la interrupción.
+                        st.interruptEnable = true;
+                        break;
+                    case 0o6575: // ABDIN: desactiva la interrupción sin borrar la pendiente.
+                        st.interruptEnable = false;
+                        break;
+
+                    case 0o6576: // ABNOP
+                        break;
+
+                    case 0o6577: // ABMAD: diferida (D5); se reconoce sin efecto.
+                        break;
+
+                    default:
+                        break;
+                }
+                return false;
+            }
+
+            function executeUAB(instr, param) {
+                switch (instr & 0xFFF) {
+                    case 0o6540: uabBinarySimple(instr, param, 'add'); break;
+                    case 0o6541: uabBinarySimple(instr, param, 'sub'); break;
+                    case 0o6542: uabBinarySimple(instr, param, 'mul'); break;
+                    case 0o6543: uabDepositSimple(instr, param); break;
+                    case 0o6544: uabBinaryDouble(instr, param, 'add'); break;
+                    case 0o6545: uabBinaryDouble(instr, param, 'sub'); break;
+                    case 0o6546: uabBinaryDouble(instr, param, 'mul'); break;
+                    case 0o6547: uabDepositDouble(instr, param); break;
+                    case 0o6550: uabAddFloat(instr, param, false); break;
+                    case 0o6551: uabAddFloat(instr, param, true); break;
+                    case 0o6552: uabMultiplyFloat(instr, param); break;
+                    case 0o6553: uabDepositFloat(instr, param); break;
+                    case 0o6554: uabDivideFloat(instr, param); break;
+                    case 0o6555: uabFloatToDouble(instr); break;
+                    case 0o6556: uabIntegerToFloat(instr); break;
+                    default: break;
+                }
             }
 
             function handleIO(instr) {
                 const op = instr & MASK12;
-                if (!st.enlacePower) return;
+                if (!st.enlacePower) return false;
+
+                // La UAB se enruta antes del repertorio de periféricos. Con la
+                // UAB conectada, 6551/6552/6554 dejan de ser SIY/POY/PUY.
+                if (st.uabPresent && op >= 0o6540 && op <= 0o6577) {
+                    return handleUAB(instr);
+                }
 
                 switch (op) {
                     // Consul 260 / Ricoh 3000 (61xx y 62xx)
@@ -11107,6 +11652,7 @@ FIN</pre>
                         st.AC = 0;
                         break;
                 }
+                return false;
             }
 
             function pointIndicator(swPos, ind, ext) {
@@ -11179,6 +11725,12 @@ FIN</pre>
                 st.icp = st.CP;
             }
 
+            // Conmutador de configuración de la UAB. Si hay un CUAB en curso,
+            // la operación pendiente termina y el cambio afecta a la siguiente.
+            function setUabPresent(present) {
+                st.uabPresent = !!present;
+            }
+
             function getPC() { return effectiveInstrAddr(); }
 
             function loadWords(rows) {
@@ -11222,6 +11774,15 @@ FIN</pre>
                 loadWords, loadProgram, feedInput, clearInput,
                 executeInstruction, stepCycle,
                 asciiToCi, ciToAscii,
+                // UAB (fases 1 y 2)
+                uab, handleUAB, executeUAB, setUabPresent,
+                uabSigned, uabSignExtend, uabReadWords, uabWriteWords,
+                uabHasError, uabClearRE, uabTrap,
+                uabFloatParts, uabFloatRaw, uabFloatIsNormalized, uabNormalizeFloat,
+                uabFloatToDouble, uabIntegerToFloat,
+                RE_OVERFLOW, RE_DIV0, RE_FLOAT, RE_FORMAT, RE_UNDER,
+                RE_FMT_BIT, RE_RCD, RE_TRAP, RE_ERR_MASK,
+                UAB_MANT_MASK, UAB_MANT_MOD, UAB_MANT_HIGH,
                 FIELD_WORDS: WORDS_PER_FIELD, FIELDS, MEM_WORDS
             };
         })();
@@ -11360,7 +11921,7 @@ FIN</pre>
                 return {
                     pass, expected, paper: res.paper, steps: res.steps,
                     altoType: res.altoType, regs: res.regs,
-                    version: '0.1.8', machine: 'CID 201-B',
+                    version: '0.1.9', machine: 'CID 201-B',
                     fields: CORE201B.FIELDS, words: CORE201B.MEM_WORDS
                 };
             }
